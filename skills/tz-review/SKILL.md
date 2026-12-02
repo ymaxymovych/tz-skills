@@ -6,6 +6,8 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep
 
 # TZ Cross-Review Protocol
 
+Evidence-based multi-LLM review for specs, architecture decisions, and high-stakes PRs. Design grounded in 2026 multi-agent research: checklist-driven prompts (≈+16pp coverage vs free-form), independent parallel critique (no debate → avoids groupthink and hallucination cascades), stateless reviewers + orchestrator-curated changelogs (hybrid against both anchoring bias and coherence loss), grounding loops (post-review Perplexity verification of factual claims), citation requirement (findings cite TZ sections so hallucinated findings are detectable).
+
 ## Language
 
 Work in the language the user writes or dictates in. Detect it from the dictation, the
@@ -20,22 +22,38 @@ to critic models may stay in English (models handle it best), but every finding 
 back to the user is translated. Never switch language mid-run because a source file or a
 kit template happens to be in another language.
 
-Evidence-based multi-LLM review for specs, architecture decisions, and high-stakes PRs. Design grounded in 2026 multi-agent research: checklist-driven prompts (≈+16pp coverage vs free-form), independent parallel critique (no debate → avoids groupthink and hallucination cascades), stateless reviewers + orchestrator-curated changelogs (hybrid against both anchoring bias and coherence loss), grounding loops (post-review verification of factual claims), citation requirement (findings cite TZ sections so hallucinated findings are detectable).
+
+## Knowledge-base grounding (added 2026-09-24; tightened after the coordinator's independent eval)
+
+**Detection (bounded).** ROOT = `git rev-parse --show-toplevel` of the folder that holds the TZ (or of the repo under review). Look for `KNOWLEDGE_BASE.md` ONLY from the TZ's folder up to ROOT, never above ROOT (a stray marker in a parent folder like `C:\Projects\` must not switch this on for other projects; a worktree nested inside the main checkout stops at its own ROOT). A marker may be a pointer: a line `kb: <path to another KNOWLEDGE_BASE.md>` — follow it once. No marker within ROOT → skip this section entirely. Wikis, call notes or digests without a marker are ordinary context, not a knowledge base.
+
+**Smoke test before use (mandatory).** Run the marker's search command once with the known query given in the marker. If it fails, returns nothing, or silently falls back to a weaker mode (e.g. keyword-only) → report «KB grounding degraded» and do NOT claim «no contradictions found».
+
+**Rules when active.**
+1. RAW evidence returned by the search command is the source of truth; wiki pages and summaries are navigation only.
+2. Every claim about history, past failures, user pain or the rationale of a requirement cites evidence ids with their tier.
+3. Critics/verifiers get the search command in their prompt and check each requirement of their module against the KB, looking for contradicting evidence.
+4. Tiers come from the marker; default mapping: A = code/config at HEAD, ADR/DECISIONS files, the owner's verbatim dated rules (CLAUDE.md, memory, owner-decision files); B = done card / merged PR; C = chat, draft; D = LLM summary / wiki without raw evidence; E = no source.
+5. Newer evidence supersedes older: judge severity on the strongest evidence that has NO newer evidence contradicting it.
+6. Severity: A/B → high; C → medium, phrased «історичний контекст, перевірити»; D/E → not a finding, at most a question.
+7. Report how many requirements were checked against the KB, the smoke-test result, and what changed because of it.
 
 ## Critic providers (portable — configure once)
 
 The three "critics" are NOT hard-wired to specific CLIs. They are three **slots** — `critic_a`, `critic_b`, `critic_c` — each routed by `providers.json` to any backend: a local CLI (`claude-cli` / `codex-cli` / `gemini-cli`), **OpenRouter**, or **NVIDIA NIM** (free hosted models). The only hard rule: the three slots MUST use **different model vendors** — that is what makes the review a cross-check instead of an echo.
 
-All critic calls in this skill go through the dispatcher:
+All critic calls in the portable path go through the dispatcher. Resolve an absolute path to the pack at Step 0. The clone remains available when `SKILL.md` is read from the installed skills directory.
 
 ```bash
-LLM_CRITIC="$(dirname "$SKILL_PATH")/../../lib/llm-critic.sh"   # path to the pack's dispatcher
-"$LLM_CRITIC" --list           # show configured slots + backends
-"$LLM_CRITIC" --smoke-all      # health-check every slot before a run
-cat prompt.txt | "$LLM_CRITIC" critic_a    # run one critic; reply on stdout
+LLM="${TZ_LLM_CRITIC:-$HOME/tz-skills/lib/llm-critic.sh}"   # set override for another clone location
+bash "$LLM" --list           # show configured slots + backends
+bash "$LLM" --smoke-all      # health-check every slot before a run
+cat prompt.txt | bash "$LLM" critic_a    # run one critic; reply on stdout
 ```
 
-If `--smoke-all` fails for a slot, stop and fix `providers.json` (see the pack's `SETUP.md`) before running the protocol. Never silently drop to <3 working critics.
+If `--smoke-all` fails, identify the missing or broken slot and try to fix `providers.json` (see `docs/SETUP.md`) before starting. Validate that all three named slots are configured and that their models are from different vendors. If only two distinct-vendor slots are live after pre-flight, follow the explicitly degraded Step 3 route.
+
+
 
 ## When to invoke
 
@@ -57,6 +75,12 @@ Determine paths:
 
 Substitute `{TZ_DIR}` and `{REVIEWS_DIR}` everywhere below.
 
+
+Resolve `LLM` and `providers.json` using the portable provider section. Smoke-test the
+three named slots and record their model vendors before the first iteration. Repeat
+after changing a backend or model. If a slot cannot be restored, apply Step 3's
+degraded-review rule and record why.
+
 ### Step 1 — Read and extract open questions
 
 Read the TZ (or draft a 1-page summary at `{TZ_DIR}/TZ_{slug}.md` if starting from a topic).
@@ -67,18 +91,106 @@ Extract 5-15 **open questions** — points where the TZ is silent, ambiguous, or
 
 For each open question that needs **current empirical evidence** (benchmarks, library versions, competitor behavior, CVEs) — research via Perplexity.
 
-Order of preference (use the first one available on YOUR machine — this skill is portable, it does not assume any specific subscription):
-1. **Perplexity API key** if you configured one (env `PERPLEXITY_API_KEY`).
-2. **Browser path** — if the Claude in Chrome MCP (`claude-in-chrome`) is connected AND you are logged into perplexity.ai, drive it in the browser (open a new tab → type the query → wait for the answer → read back the text with its citations).
-3. **`WebSearch` fallback** — always available, no subscription. Sufficient for version/quota/CVE/benchmark-style facts.
+Order of preference (a 2026-08-18/22 comparison found that Perplexity's sonar-* API missed results found by Pro Search in the browser):
+1. **If you have the connected browser and a Perplexity session** — use perplexity.ai for cited factual research. **If you have `/browser-llm`** — follow its hardened recipe (window-resize, verify-text-before-Enter, poll, citation extraction); **if you don't** — open a tab in the connected browser, enter the query, wait for the answer, and read back its text and citations.
+2. **If you have web search** — use `WebSearch` or the host's equivalent. It requires no Perplexity subscription and is sufficient for version/quota/CVE/benchmark-style facts.
+3. **If you have a configured Perplexity API** (`PERPLEXITY_API_KEY` or `perplexity_*` MCP tools) and neither earlier route is available — use it as the last resort and say «via Perplexity API — lower quality» in the report. Never start with the API when a browser or web search is available.
 
-Never silently skip grounding — always land at option 3 if 1 and 2 are unavailable.
+Never silently skip grounding. Record unavailable sources and any still-unverified claim.
 
 Save to `{REVIEWS_DIR}/iter{N}_perplexity/OQ{i}_{slug}.md` with TL;DR, findings, source URLs.
 
-**Do not send judgment questions** ("is this architecture good?") — only factual queries with citations ("what's the current best multilingual embedding model for Ukrainian?").
+**Do not send Perplexity judgment questions** ("is this architecture good?") — only factual queries with citations ("what's the current best multilingual embedding model for Ukrainian?").
 
-### Step 3 — Parallel independent critic reviews
+### Step 2.5 — Pick model + reasoning depth per critic (added 2026-09-16)
+
+Before 2026-09-16 every critic ran on whatever its CLI defaulted to — no model, no
+effort flag, so we never knew what depth a review actually ran at, and the default
+silently moved with each CLI release. Now the orchestrator decides explicitly, from
+three signals it already has BEFORE launching:
+
+| Signal | Codex (`-c model_reasoning_effort=`) | Claude (`--effort` + `--model`) | Third family |
+|---|---|---|---|
+| **Iter 1-2 AND risk-gate hit** (diff touches auth / payments / entitlements / DB schema / bulk send — the CLAUDE.md block-list) | `high` | `--effort high --model opus` | NIM nemotron, thinking ON |
+| **Iter 1-2, no risk-gate hit** | `medium` | `--effort medium --model sonnet` | NIM nemotron, thinking ON |
+| **Iter 3 (verification mode — blockers only)** | `medium` | `--effort low --model sonnet` | NIM nemotron, thinking OFF |
+| Confidence pass (Filter 5b, `claude -p` meta-reviewer) | — | `--effort low --model sonnet` | — |
+
+
+**If you have the listed backends and effort controls** — apply the table directly;
+**if you don't** — use the same risk/iteration policy on the configured slots. The
+portable dispatcher may not expose an effort flag for a backend. Record the actual
+setting or `provider default / not exposed`, and record any model change after smoke-testing it.
+
+Why not "always max": at 3 critics × 3 iterations, top effort multiplies wall-clock
+×3-4 (codex high on a 60 KB TZ ≈ 20-30 min vs 5-8) and burns daily quotas the same run
+still needs for the grounding and confidence passes. Iter 3's signal lives in the
+FORMAT (blockers only), not in depth — measured 2026-08-11, when the blockers-only
+pass caught 4 blockers the two full passes missed.
+
+**Mandatory audit line.** Every iteration's progress line and the FINAL_SUMMARY must
+name what the critics actually ran on, e.g. `critics: codex gpt-5.6 high / claude
+opus high / nim nemotron thinking=on`. A review whose depth is not on record cannot be
+compared with the next one, and the orchestrator must not be able to quietly drop a level.
+
+**Verified flags (smoke-tested 2026-09-16, codex-cli 0.144.5 / claude 2.1.x / gemini 0.55.1):**
+- codex: `-c model_reasoning_effort=high` → raw log prints `reasoning effort: high`. Works.
+- claude: `claude -p --effort high|medium|low --model opus|sonnet`. Works.
+- gemini: `-m gemini-3.1-pro-preview` / `-m gemini-3-flash-preview` are the live names
+  (`gemini-2.5-pro` → ModelNotFoundError "no longer available to new users").
+
+**Roster status 2026-10-25 — historical override (older trials below).**
+In one run Claude login and Gemini quota were unavailable and NIM returned 404.
+**If you have the bundled OpenRouter wrapper** — reproduce the fallback using
+`bash <tz-review-dir>/or-critic.sh <prompt_file> <out_file> <high|low>`;
+**if you don't** — configure the OpenRouter slot in `providers.json` and smoke-test it.
+The run used two Codex models and an OpenRouter DeepSeek critic. This recorded
+experiment had two model families and does not satisfy a normal three-family review.
+Requested default `deepseek/deepseek-v4.1` is absent from the live catalog;
+`or-critic.sh` explicitly resolves it to `deepseek/deepseek-v4.1-flash` and records
+the actual model in `<out_file>.meta.json`. Second attempt: `z-ai/glm-5.3`.
+Cost ≈ **$0.008 per bounded critic pass** (measured high-effort, 3,872 input +
+9,458 completion tokens, including reasoning); ≈ $0.024 for three similar passes,
+excluding retries and longer TZs. This spends existing OpenRouter credits, with
+no top-up. Catalog prices: $0.02/M input, $1.00/M output; actual provider usage
+can differ, so sum `attempts[].usage.cost` in metadata, including failed attempts.
+Key: `OPENROUTER_API_KEY`; never print it. **If you have an older local key-file
+setup** — export the key into that variable without echoing it; **if you don't** —
+set it from your own provider credentials as described in `docs/SETUP.md`.
+Timeout 900 s/request, at most two attempts; reject missing VERDICT or truncated
+responses. Smoke and bounded 12-category review verified 2026-10-25.
+**Diversity exception:** three critic slots, but only two distinct model families
+(OpenAI + DeepSeek; or OpenAI + Z.ai on fallback). Do not claim compliance with
+three-distinct-family review; restore Claude/Gemini to regain that invariant.
+
+**Roster status 2026-09-23 — historical Gemini recovery, with NIM fallback.**
+The setup used pre-paid keys. **If you have a Gemini key-rotation wrapper** (e.g.
+`~/.claude/tools/gemini-run.sh`) — call it with the prompt on STDIN:
+`bash ~/.claude/tools/gemini-run.sh -m gemini-3.1-pro-preview -p ""`.
+The wrapper tried keys by priority, quarantined an exhausted key for 6 h, logged
+each call locally, and exited 3 when no key answered, so Step 3 fell back to NIM.
+**If you have a key health script** (e.g. `~/.claude/tools/gemini-key.sh --check`) —
+use it to distinguish 429 «ВИЧЕРПАНО» from transient overload; **if you don't** —
+run the configured slot's smoke test and distinguish quota exhaustion from model
+capacity in the diagnostic. **If you don't have a rotation wrapper** — start with the
+`gemini-cli` slot and your own configured authentication; on failure, switch that slot
+to a different available vendor via NIM or OpenRouter. Audit the family that actually answered.
+
+**Roster status 2026-09-16 (history) — Gemini was out, NIM was the third family.** Both Gemini CLI
+auth paths failed in one environment: API-key path (`~/.gemini/.env`) → 429 "prepayment
+credits are depleted"; OAuth path (`GOOGLE_GENAI_USE_GCA=true`, isolated
+`GEMINI_CLI_HOME`) → `IneligibleTierError: This client is no longer supported for
+Gemini Code Assist for individuals … migrate to Antigravity`. Neither was fixable from
+the CLI side. While prepay or a supported client was unavailable, the third distinct
+family was **NVIDIA NIM**. **If you have the bundled NIM wrapper** — call
+`bash <tz-review-dir>/nim-critic.sh <prompt> <out> <high|low>` (historical model
+`nvidia/nemotron-3-super-120b-a12b`, free, 1.3 s round-trip on a smoke prompt,
+`enable_thinking` toggled by the effort arg); **if you don't** — use a `nim` slot in
+`providers.json` with an available third-vendor model. This kept the "3 DISTINCT FAMILIES"
+invariant (OpenAI / Anthropic / NVIDIA-Nemotron) without a second `claude -p`.
+`moonshotai/kimi-k2.6` returned 404 in that run. Check the configured model before using it.
+
+### Step 3 — Parallel independent CLI reviews
 
 **Design note — why parallel-independent, not debate:** 2025-2026 multi-agent research shows debate mode amplifies hallucination cascades and groupthink (22-61% anchoring rates in stateful/debate setups vs <10% in independent). For our task — finding a maximally diverse set of problems in a static artifact — independence wins. Debate is preferred for tasks where agents must converge on a single correct answer; that is not our task.
 
@@ -115,14 +227,21 @@ Be blunt. Do not soften.
 
 **Invocation (parallel, each in `run_in_background`, with timeout + retry):**
 
+
+**If you have the pack's dispatcher** — use the portable Step 3 below; **if you don't**
+— first locate the repository, or use the direct CLI example with the same vendor,
+output validation, timeout, and retry rules.
+
+### Step 3 — Parallel independent critic reviews
+
 Each reviewer is a critic **slot** (`critic_a/b/c`) dispatched through `llm-critic.sh` — so the same protocol runs whether a slot is backed by a local CLI, OpenRouter, or NIM. The per-reviewer "lean especially on X" hint is appended to the prompt, not tied to any particular vendor.
 
 ```bash
-LLM="/path/to/pack/lib/llm-critic.sh"     # resolve once at Step 0
+LLM="${TZ_LLM_CRITIC:-$HOME/tz-skills/lib/llm-critic.sh}"  # resolve at Step 0
 REVIEW_CHECKLIST="<text above>"
-TZ_CONTENT="$(cat {TZ_DIR}/TZ_*.md)"
+TZ_CONTENT="$(cat -- "$TZ_FILE")"
 # On iterations 2 and 3, prepend CHANGELOG (see Step 5.5):
-# TZ_CONTENT="$(printf '%s\n\n%s' "$(cat {REVIEWS_DIR}/iter{N}_changelog.md)" "$(cat {TZ_DIR}/TZ_*.md)")"
+# TZ_CONTENT="$(printf '%s\n\n%s' "$(cat -- "$CHANGELOG_FILE")" "$TZ_CONTENT")"
 
 # Wrap each critic in timeout (10 min) + retry-once on nonzero exit.
 # If a reviewer still fails after retry, log the failure and CONTINUE with the others —
@@ -135,44 +254,202 @@ TZ_CONTENT="$(cat {TZ_DIR}/TZ_*.md)"
 #     404/410 is the usual cause), and do not continue until fixed.
 # A silent drop from 3 critics to 1 is exactly the "quiet success" this skill exists to catch.
 
+# D is an absolute review directory. Use a fresh RUN_ID for every launch.
+mkdir -p -- "$D"
 run_reviewer() {
-  local slot="$1" hint="$2" out="$3"
-  local prompt attempt=1
-  prompt="$(mktemp)"
-  printf '%s\n\n%s\n\n%s\n' "$TZ_CONTENT" "$REVIEW_CHECKLIST" "$hint" > "$prompt"
-  while [ $attempt -le 2 ]; do
-    if timeout 600 bash -c "cat '$prompt' | '$LLM' $slot" > "$out" 2>&1; then
-      echo "[$slot] ok on attempt $attempt"; rm -f "$prompt"; return 0
+  local slot="$1" hint="$2" out="$3" prompt attempt=1
+  prompt="${out%.md}_prompt.txt"
+  printf '%s\n\n%s\n\n%s\n' "$TZ_CONTENT" "$REVIEW_CHECKLIST" "$hint" > "$prompt" || return 1
+  while [ "$attempt" -le 2 ]; do
+    if timeout 600 bash "$LLM" "$slot" "$prompt" > "$out" 2>"$out.err" &&
+       [ -s "$out" ] && grep -q VERDICT "$out"; then
+      echo "[$slot] ok on attempt $attempt"
+      return 0
     fi
-    echo "[$slot] attempt $attempt failed; retrying after 5s" >&2
-    sleep 5; attempt=$((attempt+1))
+    echo "[$slot] attempt $attempt failed" >&2
+    attempt=$((attempt+1))
+    [ "$attempt" -gt 2 ] || sleep 5
   done
   echo "[$slot] FAILED after 2 attempts — skipping this reviewer for iter{N}" >&2
-  echo "REVIEWER_FAILED_AFTER_RETRY" > "$out"; rm -f "$prompt"; return 1
+  echo "REVIEWER_FAILED_AFTER_RETRY" > "$out"
+  return 1
 }
 
 # critic_a — hint: hidden assumptions (best for a fresh/no-context model)
-run_reviewer critic_a \
-  "You have no prior context on this project. Lean especially on category 3 (hidden assumptions) since you see this cold — but cover all 12 (0-11)." \
-  {REVIEWS_DIR}/iter{N}_cli/critic_a_review.md &
+if [[ " $ACTIVE_SLOTS " == *" critic_a "* ]]; then
+  run_reviewer critic_a \
+    "You have no prior context on this project. Lean especially on category 3 (hidden assumptions) since you see this cold — but cover all 12 (0-11)." \
+    "$D/critic_a_${RUN_ID}_review.md" &
+fi
 
 # critic_b — hint: security/data-model
-run_reviewer critic_b \
-  "Lean especially on categories 1 (security) and 2 (data model) — but cover all 12 (0-11)." \
-  {REVIEWS_DIR}/iter{N}_cli/critic_b_review.md &
+if [[ " $ACTIVE_SLOTS " == *" critic_b "* ]]; then
+  run_reviewer critic_b \
+    "Lean especially on categories 1 (security) and 2 (data model) — but cover all 12 (0-11)." \
+    "$D/critic_b_${RUN_ID}_review.md" &
+fi
 
 # critic_c — hint: architecture/long-term cost/alternatives
-run_reviewer critic_c \
-  "Lean especially on categories 4 (scope), 8 (maintainability), and propose alternative designs where you disagree — but cover all 12 (0-11)." \
-  {REVIEWS_DIR}/iter{N}_cli/critic_c_review.md &
+if [[ " $ACTIVE_SLOTS " == *" critic_c "* ]]; then
+  run_reviewer critic_c \
+    "Lean especially on categories 4 (scope), 8 (maintainability), and propose alternative designs where you disagree — but cover all 12 (0-11)." \
+    "$D/critic_c_${RUN_ID}_review.md" &
+fi
 
 wait
 ```
 
+Set `TZ_FILE` to the specification being reviewed and `CHANGELOG_FILE` to the changelog for iterations 2 and 3. Set `ACTIVE_SLOTS` to the space-separated names that passed pre-flight, `D` to the absolute review directory, and `RUN_ID` to a fresh identifier. If a slot fails during review, inspect its output and stderr and apply the resilience rules below using the actual vendors of the completed reviews.
+
+#### Direct CLI example
+
+Use this example only in direct CLI mode. Set `WORK_DIR` to an authorized isolated directory and `CLI_RUN_DIR` to a fresh absolute run directory inside `{REVIEWS_DIR}/iter{N}_cli`. Build the three prompt files there before dispatch. Set `GEMINI_WRAPPER` and `NIM_CRITIC` to absolute paths only when the wrappers are available.
+
+```bash
+REVIEW_CHECKLIST="<text above>"
+TZ_CONTENT="$(cat -- "$TZ_FILE")"
+# On iterations 2 and 3, prepend CHANGELOG (see Step 5.5):
+# TZ_CONTENT="$(printf '%s\n\n%s' "$(cat -- "$CHANGELOG_FILE")" "$TZ_CONTENT")"
+
+# Wrap each CLI in timeout (10 min) + retry-once on nonzero exit.
+# If a reviewer still fails after retry, log the failure and apply the portable 3/2/1 rule.
+# Continue with 2 only when the two surviving reviews come from different vendors.
+
+# VERIFIED CLI INVOCATIONS — smoke-tested 2026-06-23 (git-bash on Windows) against:
+#   claude 2.1.186, codex-cli 0.128.0, gemini 0.42.0.
+# The original spec's invocations were UNVERIFIED and fail on these versions. Corrections:
+#   * Pass the prompt on STDIN from a per-reviewer file — never inline a multi-hundred-line
+#     cyrillic TZ as a shell arg (blows arg-length/quoting limits; mangles non-ASCII).
+#   * codex: `codex exec -`  (trailing dash = read prompt from stdin).
+#   * gemini: `gemini --skip-trust` reading STDIN. Two gotchas: `gemini -p` with no value just
+#     prints help, and in a NON-TRUSTED dir (e.g. a git worktree) gemini refuses to run without
+#     `--skip-trust` (or env GEMINI_CLI_TRUST_WORKSPACE=true). It also warns about ripgrep/truecolor
+#     on stderr — harmless; keep stdout/stderr separated so warnings don't pollute the review file.
+#   * claude: `claude -p` reads the prompt from stdin when given no positional arg. Runs on the
+#     applicable CLI subscription when configured (record actual cost; CLI and API billing differ).
+#
+# UPDATE 2026-07-26 (one review run) — codex appeared UNUSABLE; three
+# hypotheses were recorded here (missing ripgrep / prompt size / pwsh exec wrapper).
+# ALL THREE WERE WRONG — see the correction below. Kept only so nobody re-tests them.
+#
+# CORRECTION 2026-08-09 (iteration 1 of another review) — codex WORKS. The real blocker is
+# codex's own built-in execpolicy: the raw log shows
+#   `ERROR codex_core::tools::router: … rejected: blocked by policy`
+# codex tries to read a large file in chunks through a pwsh loop, the policy cuts that
+# command, and codex then spins silently and reports "could not read the file".
+# Refuted directly: the WindowsApps pwsh alias runs fine from bash (exit 0); a 4 KB prompt
+# failed exactly like a 60 KB one; ripgrep was never invoked in those runs.
+# WORKING INVOCATION (verified, returns a full review):
+#   timeout 1800 codex exec --ignore-user-config --skip-git-repo-check \
+#     -s read-only -C "$WORK_DIR" -o /abs/out.md - < prompt.txt > raw.log 2>&1
+#   * The blocked file reads came from execpolicy. Pass the complete TZ on stdin so the
+#     critic can review the contents without a separate file read or broader permissions.
+#   * `--ignore-user-config` — disables MCP servers from ~/.codex/config.toml (node_repl
+#     crash-loops otherwise).
+#   * `-o <file>` — codex can exit 0 with empty stdout; take the answer from the file.
+#   * `-C "$WORK_DIR"` — use an authorized isolated directory with the TZ only. A large
+#     monorepo with many worktree junctions made the critic crawl in this run.
+#
+# CONSEQUENCE — reviewer roster is back to 3 DISTINCT FAMILIES: claude, codex, gemini.
+# Do NOT run two `claude -p` reviewers. The old `claude-sec` substitute existed ONLY
+# because codex was thought dead; it burns tokens for weak evidence (same model family,
+# so agreement between the two proves little) and in the one run where both were used it
+# was also the least useful — it returned `minor-fixes` while all three others independently
+# returned `major-rework`. If a fourth lens is genuinely wanted, run a SECOND codex with a
+# different lean, not a second claude. (Operator note, 2026-08-10: two runs from
+# the same family raise token cost without adding an independent vendor.)
+#
+# VALIDATION RULE (apply always): a reviewer "succeeded" only if the output file is
+# non-empty AND contains the string `VERDICT`. Exit code 0 alone is NOT sufficient —
+# codex returns 0 while writing nothing.
+#
+# UPDATE 2026-07-26 (same run, iterations 2-3) — three more hard-won rules:
+#   4. ONE OUTPUT FILE PER RUN, never per reviewer-name. I relaunched claude into the same
+#      `claude_review.md` while the first run was still writing → the file ended up SPLICED
+#      from two different reviews (first half of one, tail of the other; the second review's
+#      opening was lost for good). Both `>` redirections truncate at open, so concurrent
+#      writers silently interleave. Use `<name>_<runid>_review.md`, or at minimum verify no
+#      prior run is still alive before reusing a path.
+#   5. RETRY IS NOT OPTIONAL, and prompt size is not a hard wall. The same ~61 KB inline
+#      prompt that returned empty on attempt 1 SUCCEEDED on attempt 2 (both claude and
+#      gemini). So large-prompt failures are flaky, not deterministic — always allow 2
+#      attempts. Compact path-based prompts (~3-4 KB, "Read these files yourself") remain
+#      strictly more reliable and are the default; keep them under ~5 KB.
+#   6. GROUNDING EARNS ITS COST — do not skip Step 4. In this run grounding invalidated the
+#      central mechanism of the highest-priority item in BOTH iterations (iter-1: a column
+#      that is NULL in 1013/1013 prod rows; iter-2: a "map" that only resolves for 2 of 12
+#      live enum values). Reviewers flagged the right areas but got the mechanism wrong both
+#      times; only a SQL query against prod settled it. Corollary worth copying into the
+#      reviewed TZ itself: "field exists in schema" != "field is populated", and "value
+#      looks like a key" != "the mapping is unambiguous".
+# First BUILD one prompt file per reviewer:
+#   printf '%s\n\n%s\n\n%s\n' "$TZ_CONTENT" "$REVIEW_CHECKLIST" "$HINT" > .../<name>_prompt.txt
+# where $HINT is the per-reviewer lean (claude=hidden-assumptions, codex=security+data-model,
+# gemini=scope+maintainability+propose-alternatives). On iter 2/3 prepend the changelog to $TZ_CONTENT.
+
+run_reviewer() {
+  # args: <name> <prompt_file> <out_file> <cmd...>
+  local name="$1" promptfile="$2" out="$3"; shift 3
+  local attempt=1
+  while [ $attempt -le 2 ]; do
+    if timeout 600 "$@" < "$promptfile" > "$out" 2>"$out.err"; then
+      if [ -s "$out" ] && grep -q VERDICT "$out"; then echo "[$name] ok on attempt $attempt"; return 0; fi
+    fi
+    echo "[$name] attempt $attempt failed; retrying after 5s" >&2
+    sleep 5
+    attempt=$((attempt+1))
+  done
+  echo "[$name] FAILED after 2 attempts — skipping this reviewer for iter{N}" >&2
+  echo "REVIEWER_FAILED_AFTER_RETRY" > "$out"; cat "$out.err" >> "$out" 2>/dev/null
+  return 1
+}
+
+D="$CLI_RUN_DIR"   # prompt files (<name>_prompt.txt) already built here per note above
+
+# Depth comes from the Step 2.5 table — set these three BEFORE launching, and print them
+# in the iteration progress line ("critics: codex high / claude opus high / nim thinking=on").
+CODEX_EFFORT=high            # high | medium
+CLAUDE_EFFORT=high; CLAUDE_MODEL=opus   # (high,opus) | (medium,sonnet) | (low,sonnet)
+NIM_EFFORT=high              # high = thinking on | low = thinking off
+
+# Fresh Claude — stateless, no session bias; hint: hidden assumptions
+run_reviewer claude "$D/claude_prompt.txt" "$D/claude_review.md" \
+  claude -p --effort "$CLAUDE_EFFORT" --model "$CLAUDE_MODEL" &
+# Codex — hint: security/data-model. Keep the entire prompt on STDIN as described above.
+run_reviewer codex "$D/codex_prompt.txt" "$D/codex_review.md" \
+  bash -c 'codex exec --ignore-user-config --skip-git-repo-check -s read-only \
+             -C "$1" -c model_reasoning_effort="$2" -o "$3" - >&2 && cat -- "$3"' \
+  bash "$WORK_DIR" "$CODEX_EFFORT" "$D/codex_reply.md" &
+# Third family — hint: architecture/long-term cost/alternatives.
+# The private wrapper's key rotation kept this slot available across exhausted keys.
+# If you have the rotation wrapper, select it. If not, use your configured Gemini CLI.
+gemini_cmd=(gemini -p "")
+if [ -n "${GEMINI_WRAPPER:-}" ]; then gemini_cmd=(bash "$GEMINI_WRAPPER" -p ""); fi
+(
+  run_reviewer gemini "$D/gemini_prompt.txt" "$D/gemini_review.md" "${gemini_cmd[@]}" ||
+  {
+    echo "[gemini] no usable review — falling back to NIM when configured" >&2
+    if [ -n "${NIM_CRITIC:-}" ]; then
+      cp "$D/gemini_prompt.txt" "$D/nim_prompt.txt"
+      run_reviewer nim "$D/nim_prompt.txt" "$D/nim_review.md" \
+        bash -c 'bash "$1" "$2" "$3" "$4" >&2 && cat -- "$3"' \
+        bash "$NIM_CRITIC" "$D/nim_prompt.txt" "$D/nim_reply.md" "$NIM_EFFORT"
+    fi
+  }
+) &
+
+wait
+```
+
+> **Perplexity fallback (Steps 2 & 4):** if the Chrome MCP is unavailable (or perplexity.ai is
+> logged out), use the built-in `WebSearch` tool for factual grounding (it is sufficient for
+> version/quota/CVE-style facts). Verified working 2026-06-23. Save findings to
+> `{REVIEWS_DIR}/iter{N}_perplexity/` as usual. Do NOT silently skip grounding.
+
 **Resilience rules:**
-- If 1 of 3 reviewers fails after retry → continue with 2. Log to `{REVIEWS_DIR}/iter{N}_cli/FAILURES.md` and surface to user in reconciliation.
-- If 2 of 3 fail → stop protocol, surface CLI errors to user for diagnosis. Do not proceed with a single-reviewer "consensus".
-- If the same reviewer fails across multiple iterations → prompt user to check CLI install / quota / auth before running further iterations.
+- If 1 of 3 reviewers fails after retry → continue with 2 ONLY if their vendors differ. Log to `{REVIEWS_DIR}/iter{N}_cli/FAILURES.md`, surface to user in reconciliation, and mark every verdict line, iteration journal header, and the final summary with «⚠️ REVIEW DEGRADED: 2 of 3 critics ran (<which failed>)».
+- If 2 of 3 fail, or the surviving vendors are the same → stop protocol, surface the smoke/dispatch errors for diagnosis, and point to `docs/SETUP.md`. Do not proceed with a single-reviewer "consensus".
+- If the same reviewer fails across multiple iterations → prompt user to check CLI install / quota / auth or provider model availability before running further iterations.
 
 **Hard isolation rules (preserve independence):**
 - Reviewers NEVER see each other's outputs.
@@ -182,7 +459,7 @@ wait
 
 ### Step 4 — Grounding loop (post-review verification)
 
-Read all three review files. For each finding that makes a **factual claim** (CVE exists, library X has feature Y, benchmark Z shows N%, competitor does W) — verify via Perplexity before accepting into reconciliation.
+Read all three review files (two in a declared degraded run). For each finding that makes a **factual claim** (CVE exists, library X has feature Y, benchmark Z shows N%, competitor does W) — verify via Perplexity or the Step 2 fallback before accepting into reconciliation.
 
 Save verifications to `{REVIEWS_DIR}/iter{N}_grounding/F{i}_{slug}.md`: claim, source reviewer, verification result (confirmed / refuted / inconclusive), Perplexity sources.
 
@@ -203,7 +480,7 @@ Before synthesis, run two automated filters on every finding.
 This catches the common failure where a reviewer invents a section number or misreads the TZ.
 
 **Filter 5b — Confidence scoring (meta-LLM pass).** After citation validation, run a confidence-scoring pass:
-- For each surviving finding, ask ONE critic slot (a fresh `cat scoring_prompt.txt | "$LLM" critic_a` invocation — a stateless call, NOT one of the three reviewers' review outputs) to rate it on:
+- For each surviving finding, **if you have the direct Claude CLI profile** — ask `claude -p --effort low --model sonnet` (separate stateless invocation; this is a scoring pass, not a review — cheap depth on purpose); **if you don't** — ask one healthy slot with a fresh `bash "$LLM" critic_a scoring_prompt.txt` invocation (substitute a healthy slot if needed). Ask it to rate the finding on:
   - **Evidence strength** (1-5): is the cited section/content actually problematic, or is the reviewer misreading it?
   - **Actionability** (1-5): is it a specific change someone could make, or vague hand-waving?
   - **Severity match** (1-5): does claimed severity match the actual risk?
@@ -223,7 +500,7 @@ The confidence pass is NOT voting — it's a meta-reviewer checking finding qual
 - **Rejected (low confidence)** — from Filter 5b, for audit.
 - **Orchestrator synthesis** — what will actually change, with reasoning.
 
-**Synthesis rules** (by critic ROLE, not vendor — roles come from the Step 3 per-slot hints, so they hold whatever backend each slot uses):
+**Synthesis rules** (by critic ROLE, not vendor — roles come from the Step 3 per-slot hints (the direct CLI example uses Claude for hidden assumptions, Codex for security and Gemini or its fallback for architecture), so they hold whatever backend each slot uses):
 - Security/entitlement critique from the security-leaning critic (`critic_b`) → accept by default even at medium confidence (asymmetric cost of being wrong).
 - Architectural alternatives from the architecture-leaning critic (`critic_c`) → always flag for user if they change scope, never silently apply.
 - "Hidden assumption" findings from the fresh/no-context critic (`critic_a`) → surface to user; especially valuable when that slot is a model with no project context.
@@ -264,9 +541,11 @@ Snapshot each version: `{REVIEWS_DIR}/iter{N}_cli/TZ_v{N}_snapshot.md` before ru
 Append to `{REVIEWS_DIR}/REVIEW_JOURNEY.md`:
 
 ```
+{if degraded: ⚠️ REVIEW DEGRADED: 2 of 3 critics ran (<which failed>)}
 ## Iteration {N} — {YYYY-MM-DD}
 **Topic:** {slug}
 **TZ version:** v{N} → v{N+1}
+**Critics ran on:** {slot / actual vendor / model / effort or thinking where exposed, for each critic}
 **Verdict consensus:** {convergent verdict}
 **Findings:** {critical / high / medium / low counts}
 **Hallucinations caught (grounding):** {count}
@@ -307,13 +586,17 @@ Design trade-offs we consciously accepted; surface these if user expects otherwi
 - **No industry-standard hallucination eval** (e.g., Vectara HHEM). Grounding loop uses Perplexity which is fine for factual claims but not calibrated like a dedicated hallucination evaluator. Upgrade path if this becomes a bottleneck.
 - **No cost optimization.** One invocation = 9+ CLI calls × 3 iterations + N Perplexity queries + meta-LLM confidence pass. Assume tens of thousands of tokens per `/tz-review` run. Do not invoke casually.
 - **No SWE-Bench or public benchmark validation.** Design is evidence-grounded in published research but the specific combination has not been benchmarked against alternatives on a standard test suite.
+- **CLI-version fragile.** Depends on `claude -p`, `codex exec`, `gemini -p` flag shape. Breaks on major CLI version bumps.
 - **Backend-fragile.** CLI slots depend on `claude -p` / `codex exec` / `gemini -p` flag shape (breaks on major CLI version bumps); API slots depend on the provider's model id still existing (OpenRouter/NIM delist models). `llm-critic.sh --smoke-all` at Step 0 catches both before a run.
 - **No CI/PR integration.** For personal-use by a human orchestrator, not automated pipeline.
 
 ## Safety notes
 
+- **CLI flags** (`claude -p`, `codex exec`, `gemini -p`) may vary by version. If a call errors, surface the error to the user once and ask for the correct flag rather than retrying blindly — then update this skill.
+- **Sensitive TZs** (real API keys, tokens, credentials) — sanitize to `<REDACTED>` before piping to external CLIs. The three reviewers run in separate process spaces; assume anything sent is logged somewhere.
 - **Backend flags / model ids** may change. If a critic call errors, surface the error once and ask the user to fix `providers.json` (or the CLI flag) rather than retrying blindly. `--smoke-all` is the pre-flight guard.
 - **Sensitive TZs** (real API keys, tokens, credentials) — sanitize to `<REDACTED>` before sending to ANY critic. CLI slots run in separate processes; **API slots (OpenRouter/NIM) send your TZ to a third-party server** — assume anything sent is logged there. Do not point an API slot at a TZ containing live secrets.
+
 - **Skill trust**: this skill is a thinking aid, not ground truth. Final decisions belong to the user. Always surface divergent findings and the orchestrator's reasoning so the user can override.
 
 ## Evidence base (as of 2026-04)
@@ -325,3 +608,5 @@ Design choices are grounded in:
 - OWASP "cascading failures in agentic AI" — grounding loops and spec-based validation recommended for correctness-sensitive multi-agent systems.
 
 Research artifacts live in `{REVIEWS_DIR}/meta_skill_research/` for audit.
+
+> **25.10.2026 18:40 (historical run):** Claude re-login worked in an authenticated browser, other sessions were unavailable, Gemini quota was exhausted, and NIM returned 404. **If you have the bundled OpenRouter wrapper** — use `or-critic.sh` for a configured independent fallback; **if you don't** — use an OpenRouter slot and smoke-test it. A path-only Codex prompt returned a hollow «reject» in that run. Pass the TZ content through a prompt file on STDIN and keep the read-only scope.

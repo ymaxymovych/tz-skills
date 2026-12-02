@@ -1,6 +1,7 @@
 ---
 name: tz-draft
-description: Turn the user's free-flow spoken monologue (10-15 min of dictated thoughts) or rough TZ draft into a complete, structured TZ — WITHOUT interrogating them. The skill structures what was said first, then sends ONE message containing the Job-to-be-Done readback plus ALL its questions as a single batch (typically 0-3, hard cap 7) — each question arriving WITH the recommended answer and why it's right. The user answers everything in one reply («1а, 2 так, 3 своя відповідь…»); skipped questions automatically take the recommendation. «ФІНІШ» at any moment accepts all recommended answers and produces the strengthened TZ immediately. Batching is deliberate token economy: every extra Q-A round forces a re-read of the whole chat history. Technical choices are never asked; the TZ always embeds the instruction for the implementing agent to work in an isolated git worktree. Invoke when the user dictates an idea, brings a draft TZ, or says "допоможи зробити ТЗ" / "прожени ТЗ". Works in whatever language the user writes in (Ukrainian, English, any other).
+description: >-
+  Turn the user's free-flow spoken monologue (10-15 min of dictated thoughts) or rough TZ draft into a complete, structured TZ — WITHOUT interrogating them. The skill structures what was said first, then sends ONE message containing the Job-to-be-Done readback plus ALL its questions as a single batch (typically 0-3, hard cap 7) — each question arriving WITH the recommended answer and why it's right. The user answers everything in one reply («1а, 2 так, 3 своя відповідь…»); skipped questions automatically take the recommendation. «ФІНІШ» at any moment accepts all recommended answers and produces the strengthened TZ immediately. Batching is deliberate token economy: every extra Q-A round forces a re-read of the whole chat history. Technical choices are never asked; the TZ always embeds the instruction for the implementing agent to work in an isolated git worktree. Invoke when the user dictates an idea, brings a draft TZ, or says "допоможи зробити ТЗ" / "прожени ТЗ". Works in whatever language the user writes in (Ukrainian, English, any other).
 allowed-tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 
@@ -83,9 +84,12 @@ outcome — it means the dictation was complete.
 | Пріоритети: яку половину ріжемо, якщо треба? | Будь-яке «який інструмент» |
 
 **Rule 2 — answer-first, ALWAYS.** Every question — no exceptions — arrives WITH:
-(а) варіанти відповідей, (б) **твоя рекомендація: одна позначена відповідь**, і
-(в) **пояснення, ЧОМУ вона найправильніша в цій ситуації** (1-3 речення, з опорою на
-надиктоване / чернетку / кодову базу). Варіанти існують лише щоб незгода коштувала одну
+(а) **рівно ТРИ справжні варіанти відповіді** (кожен — з ціною одним рядком; для
+«так/ні» третій — гібрид, поетапно або «відкласти до {тригера}»; варіант-опудало,
+якого ніхто б не обрав, — порушення), (б) **твоя рекомендація: одна позначена
+відповідь**, і (в) **пояснення, ЧОМУ вона краща саме за дві інші** (1-3 речення, з опорою
+на надиктоване / чернетку / кодову базу; назви, чим програє кожен відкинутий варіант).
+Правило трьох варіантів — 29.09.2026, HARD. Варіанти існують лише щоб незгода коштувала одну
 літеру, а не есе — вони НЕ перекладають вибір на людину. Людина, яка не розуміє
 варіантів, просто каже «так» на рекомендацію. Голе питання без рекомендації з
 поясненням — порушення протоколу.
@@ -178,10 +182,10 @@ The opening message contains, in this order:
 Чому питаю: {що зламається в бізнесі, якщо вгадати неправильно, і чому я не можу
 вивести відповідь сам}
 Варіанти:
-  a) {варіант}
-  b) {варіант}
-  c) {варіант}
-✅ Рекомендую: {літера}) — {чому саме вона найправильніша: 1-3 речення}
+  a) {варіант} — {що дає і чим платимо, один рядок}
+  b) {варіант} — {…}
+  c) {варіант} — {…}
+✅ Рекомендую: {літера}) — {чому вона краща за два інші: 1-3 речення}
 ```
 
 **4. ФІНІШ footer** (як завжди).
