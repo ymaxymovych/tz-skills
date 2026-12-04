@@ -85,14 +85,14 @@ cp ~/tz-skills/providers.example.json ~/.claude/tz-providers.json
 
 ### Профіль A — «маю лише Claude» (рекомендовано для старту, безкоштовно)
 
-Claude CLI + дві безкоштовні моделі NVIDIA NIM (різні вендори — MiniMax і NVIDIA; живі станом на 03.09.2026). NVIDIA знімає моделі без попередження (deepseek-r1 → 404, qwen2.5-coder → EOL 12.05.2026, gpt-oss-120b → EOL 03.09.2026). Тому `bootstrap-student.sh` НЕ зашиває моделі: він пробує список кандидатів живим викликом і бере перші дві, що відповідають, від РІЗНИХ вендорів; повторний запуск замінює мертві слоти (копія `.bak`). Ручний дефолт на 03.09.2026: `minimaxai/minimax-m3` + `nvidia/nemotron-3.5-lightning-30b-a3b`.
+Claude CLI і дві безкоштовні моделі NVIDIA NIM від різних вендорів. Під час запуску диспетчер бере найкращу живу пару зі свіжого реєстру (молодшого за три дні). Якщо пари немає, він перевіряє резервних кандидатів живим викликом. Попроси Claude Code «Прочитай ~/tz-skills/skills/llm-registry/SKILL.md і розгорни мені реєстр безкоштовних моделей». [Скіл /llm-registry](../skills/llm-registry/SKILL.md)
 
 ```json
 {
   "critics": {
     "critic_a": { "backend": "claude-cli" },
-    "critic_b": { "backend": "nim", "model": "minimaxai/minimax-m3" },
-    "critic_c": { "backend": "nim", "model": "nvidia/nemotron-3.5-lightning-30b-a3b" }
+    "critic_b": { "backend": "nim", "model": "auto" },
+    "critic_c": { "backend": "nim", "model": "auto" }
   }
 }
 ```
@@ -128,7 +128,7 @@ Claude CLI + дві безкоштовні моделі NVIDIA NIM (різні �
 ### NVIDIA NIM — БЕЗКОШТОВНО
 
 1. Зайди на **https://build.nvidia.com**, зареєструйся (можна через Google).
-2. Обери будь-яку модель (напр. minimax-m3) → кнопка **Get API Key**.
+2. Обери будь-яку модель у каталозі → кнопка **Get API Key**.
 3. Скопіюй ключ (починається з `nvapi-...`).
 4. Додай у ENV:
 
@@ -137,16 +137,12 @@ echo 'export NVIDIA_API_KEY="nvapi-ТВІЙ_КЛЮЧ"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-Список безкоштовних моделей і їхні точні id — на build.nvidia.com у картці кожної моделі
-(поле `model` у виклику). Приклади, живі на 03.09.2026: `minimaxai/minimax-m3`,
-`nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3-super-120b-a12b`, `openai/gpt-oss-20b`.
-NVIDIA знімає моделі без попередження (deepseek-r1 → 404, qwen2.5-coder → EOL 12.05.2026,
-gpt-oss-120b → EOL 03.09.2026), тому `--smoke-all` — обовʼязковий крок, а не формальність,
-а `bootstrap-student.sh` підбирає живі моделі сам.
+Актуальні моделі для твого ключа є в `~/.tz-skills/llm-registry.md`.
+Команда `bash ~/tz-skills/lib/llm-critic.sh --smoke-all` перевіряє всі налаштовані слоти.
 
-### OpenRouter — платно (per-token)
+### OpenRouter — безкоштовні та платні моделі
 
-1. Зайди на **https://openrouter.ai**, зареєструйся, поклади невеликий баланс.
+1. Зайди на **https://openrouter.ai** і зареєструйся. Баланс потрібен для платних моделей.
 2. **Keys** → **Create Key**.
 3. Додай у ENV:
 
@@ -155,7 +151,7 @@ echo 'export OPENROUTER_API_KEY="sk-or-ТВІЙ_КЛЮЧ"' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-Точні id моделей — на **https://openrouter.ai/models** (копіюй рядок під назвою, напр.
+Безкоштовні моделі, які відповідають із твоїм ключем, показує реєстр. Для платних моделей звір id та ціну в **https://openrouter.ai/models** (напр.
 `openai/gpt-5`). Якщо модель делістнули — виклик дасть 404; онови `model` у конфізі.
 
 ### CLI-бекенди (опційно)

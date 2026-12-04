@@ -7,7 +7,7 @@
 #
 # Що ставить / What it installs (ідемпотентно — можна запускати повторно, нічого твого не перезаписує):
 #   1. parallel-ai-dev (project memory)          → clone into $KIT_HOME (default ~), init-memory in the project
-#   2. tz-skills (10 skills, including /rozbir before /tz-*) → copy into $CLAUDE_SKILLS_DIR (default ~/.claude/skills)
+#   2. tz-skills (11 skills, including /rozbir before /tz-*) → copy into $CLAUDE_SKILLS_DIR (default ~/.claude/skills)
 #   3. providers.json for the critics              → profile "Claude only + 2 free NVIDIA NIM models"
 #   4. IMMUNE — 7 rules against code rot           → appended to the project's CLAUDE.md (once)
 #   5. Checks: memory self-check + critics smoke test → honest table AS IS
@@ -107,17 +107,18 @@ fi
 say "4/7 $(L 'Скіли Claude Code' 'Claude Code skills') → $SKILLS_DIR"
 mkdir -p "$SKILLS_DIR"
 INSTALLED=0
-for s in tz-draft tz-review tz-verify tz-go business-go lead-enrichment hiring-kit second-brain compact-prep rozbir; do
+for s in tz-draft tz-review tz-verify tz-go business-go lead-enrichment hiring-kit second-brain compact-prep rozbir llm-registry; do
   src="$TZ_ROOT/skills/$s"; dst="$SKILLS_DIR/$s"
   [ -d "$src" ] || continue
   rm -rf "$dst.tmp-bootstrap" && cp -r "$src" "$dst.tmp-bootstrap" && rm -rf "$dst" && mv "$dst.tmp-bootstrap" "$dst" \
     && { say "   ✓ /$s"; INSTALLED=$((INSTALLED+1)); } || say "   ✗ /$s $(L 'не скопіювався' 'failed to copy')"
 done
-if [ "$INSTALLED" -eq 10 ]; then ok "$(L '10 скілів /tz-draft /tz-review /tz-verify /tz-go /business-go /lead-enrichment /hiring-kit /second-brain /compact-prep /rozbir встановлено' '10 skills /tz-draft /tz-review /tz-verify /tz-go /business-go /lead-enrichment /hiring-kit /second-brain /compact-prep /rozbir installed')"; else
-  bad "$(L "Встановлено $INSTALLED/10 скілів" "Installed $INSTALLED/10 skills")" "$(L "Перевір права на $SKILLS_DIR і запусти: bash $TZ_ROOT/lib/tz-skills-update.sh" "Check permissions on $SKILLS_DIR and run: bash $TZ_ROOT/lib/tz-skills-update.sh")"; fi
+if [ "$INSTALLED" -eq 11 ]; then ok "$(L '11 скілів /tz-draft /tz-review /tz-verify /tz-go /business-go /lead-enrichment /hiring-kit /second-brain /compact-prep /rozbir /llm-registry встановлено' '11 skills /tz-draft /tz-review /tz-verify /tz-go /business-go /lead-enrichment /hiring-kit /second-brain /compact-prep /rozbir /llm-registry installed')"; else
+  bad "$(L "Встановлено $INSTALLED/11 скілів" "Installed $INSTALLED/11 skills")" "$(L "Перевір права на $SKILLS_DIR і запусти: bash $TZ_ROOT/lib/tz-skills-update.sh" "Check permissions on $SKILLS_DIR and run: bash $TZ_ROOT/lib/tz-skills-update.sh")"; fi
 
 # compact-prep: its safety net (PreCompact hook + the context-band mod). Safe to re-run; non-fatal.
 PY="$(command -v python3 || command -v python || true)"
+case "$PY" in */Microsoft/WindowsApps/*) PY="$(command -v python || true)" ;; esac
 if [ -n "$PY" ] && [ -f "$TZ_ROOT/skills/compact-prep/scripts/install.py" ]; then
   if "$PY" "$TZ_ROOT/skills/compact-prep/scripts/install.py" --with-mod --claude-dir "$(dirname "$SKILLS_DIR")" 2>&1 | sed 's/^/     /'; then
     ok "$(L '/compact-prep: хук і мод context-band підключено' '/compact-prep: hook and context-band mod enabled')"
@@ -141,103 +142,22 @@ fi
 say "5/7 $(L 'Критики' 'Critics') (providers.json → $PROVIDERS)"
 mkdir -p "$(dirname "$PROVIDERS")"
 
-# NVIDIA retires free models without notice (deepseek-r1 → 404, qwen2.5-coder → EOL 2026-05-12,
-# gpt-oss-120b → EOL 2026-09-03). So the NIM slots are NOT hard-coded: each slot has an ordered
-# candidate list "vendor:model", and — when a key is available — the first candidate that answers
-# a live PONG within 40 s wins. The two slots must end up with DIFFERENT vendors.
-NIM_CANDIDATES_B="minimaxai:minimaxai/minimax-m3 nvidia:nvidia/nemotron-3.5-lightning-30b-a3b openai:openai/gpt-oss-20b nvidia:nvidia/nemotron-3-super-120b-a12b meta:meta/llama-3.2-90b-vision-instruct moonshotai:moonshotai/kimi-k3"
-NIM_CANDIDATES_C="nvidia:nvidia/nemotron-3.5-lightning-30b-a3b minimaxai:minimaxai/minimax-m3 openai:openai/gpt-oss-20b nvidia:nvidia/nemotron-3-super-120b-a12b meta:meta/llama-3.2-90b-vision-instruct moonshotai:moonshotai/kimi-k3"
-NIM_DEFAULT_B="minimaxai/minimax-m3"
-NIM_DEFAULT_C="nvidia/nemotron-3.5-lightning-30b-a3b"
-
-nim_alive() { # $1 = model id → 0 if HTTP 200 within 40 s
-  [ -n "${NVIDIA_API_KEY:-}" ] || return 1
-  local code
-  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 40 https://integrate.api.nvidia.com/v1/chat/completions \
-    -H "Authorization: Bearer $NVIDIA_API_KEY" -H 'Content-Type: application/json' \
-    -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: PONG\"}],\"max_tokens\":8}" 2>/dev/null)"
-  [ "$code" = "200" ]
-}
-pick_nim() { # $1 = candidate list, $2 = vendor to avoid → prints model id (first alive), or "" if none
-  local c vendor model
-  for c in $1; do
-    vendor="${c%%:*}"; model="${c#*:}"
-    [ "$vendor" = "$2" ] && continue
-    if nim_alive "$model"; then printf '%s' "$model"; return 0; fi
-  done
-  return 1
-}
-write_providers() { # $1 = model b, $2 = model c
-  cat > "$PROVIDERS" <<JSON
+# The smoke test below resolves automatic NIM slots through the shared dispatcher.
+# Existing profiles keep their fields. The dispatcher also handles legacy two-NIM profiles.
+if [ ! -f "$PROVIDERS" ]; then
+  cat > "$PROVIDERS" <<'JSON'
 {
-  "_comment": "Profile 'Claude only': claude-cli + two FREE NVIDIA NIM models from different vendors. NVIDIA_API_KEY comes from build.nvidia.com (free, no card). NVIDIA retires models without notice: if a slot returns 404/410, rerun bootstrap-student.sh — it re-probes live candidates and rewrites only the NIM slots (a .bak copy is kept).",
+  "_comment": "Claude + two NIM vendors. llm-critic.sh selects a fresh pair from /llm-registry or probes fallback candidates.",
   "critics": {
     "critic_a": { "backend": "claude-cli" },
-    "critic_b": { "backend": "nim", "model": "$1", "api_key_env": "NVIDIA_API_KEY" },
-    "critic_c": { "backend": "nim", "model": "$2", "api_key_env": "NVIDIA_API_KEY" }
+    "critic_b": { "backend": "nim", "model": "auto", "api_key_env": "NVIDIA_API_KEY" },
+    "critic_c": { "backend": "nim", "model": "auto", "api_key_env": "NVIDIA_API_KEY" }
   }
 }
 JSON
-}
-nim_model_of() { # $1 = slot → prints the model id configured for that slot (nim backend only)
-  if have python3 || have python; then
-    "$(have python3 && echo python3 || echo python)" - "$PROVIDERS" "$1" <<'PY' 2>/dev/null
-import json,sys
-d=json.load(open(sys.argv[1],encoding='utf-8'))
-s=d.get('critics',{}).get(sys.argv[2],{})
-print(s.get('model','') if s.get('backend')=='nim' else '')
-PY
-  elif have jq; then
-    jq -r --arg s "$1" '.critics[$s] | if .backend=="nim" then .model else "" end' "$PROVIDERS" 2>/dev/null
-  fi
-}
-
-if [ ! -f "$PROVIDERS" ]; then
-  MB="$NIM_DEFAULT_B"; MC="$NIM_DEFAULT_C"
-  if [ -n "${NVIDIA_API_KEY:-}" ]; then
-    say "   • $(L 'шукаю живі безкоштовні моделі NIM (до хвилини)…' 'probing live free NIM models (up to a minute)…')"
-    PB="$(pick_nim "$NIM_CANDIDATES_B" "")" && MB="$PB"
-    PC="$(pick_nim "$NIM_CANDIDATES_C" "${MB%%/*}")" && MC="$PC"
-  fi
-  write_providers "$MB" "$MC"
-  say "   ✓ $(L 'створено профіль «лише Claude + 2 безкоштовні NIM»' 'created profile "Claude only + 2 free NIM models"'): $MB + $MC"
-  ok "$(L 'providers.json створено' 'providers.json created') ($MB, $MC)"
+  ok "$(L 'providers.json створено' 'providers.json created') (Claude + 2× NIM)"
 else
-  say "   • $(L 'вже є' 'already exists')"
-  CB="$(nim_model_of critic_b)"; CC="$(nim_model_of critic_c)"
-  if [ -n "${NVIDIA_API_KEY:-}" ] && { [ -n "$CB" ] || [ -n "$CC" ]; }; then
-    DEAD=""
-    [ -n "$CB" ] && ! nim_alive "$CB" && DEAD="$DEAD critic_b($CB)"
-    [ -n "$CC" ] && ! nim_alive "$CC" && DEAD="$DEAD critic_c($CC)"
-    if [ -n "$DEAD" ]; then
-      say "   ⚠ $(L 'мертві NIM-моделі' 'retired NIM models'):$DEAD — $(L 'підбираю живі заміни' 'picking live replacements')"
-      cp "$PROVIDERS" "$PROVIDERS.bak"
-      NB="$CB"; NC="$CC"
-      [ -n "$CB" ] && ! nim_alive "$CB" && { NB="$(pick_nim "$NIM_CANDIDATES_B" "")" || NB="$NIM_DEFAULT_B"; }
-      [ -n "$CC" ] && ! nim_alive "$CC" && { NC="$(pick_nim "$NIM_CANDIDATES_C" "${NB%%/*}")" || NC="$NIM_DEFAULT_C"; }
-      if [ -n "$NB" ] && [ -n "$NC" ]; then
-        write_providers "$NB" "$NC"
-        say "   ✓ $(L 'оновлено NIM-слоти' 'NIM slots updated'): $NB + $NC ($(L 'копія' 'backup'): $PROVIDERS.bak)"
-        ok "$(L 'providers.json: мертві моделі замінено' 'providers.json: retired models replaced') ($NB, $NC)"
-      else
-        bad "$(L 'Не вдалося підібрати живі NIM-моделі' 'Could not find live NIM models')" "$(L "Перевір ключ і мережу, потім підбери моделі на build.nvidia.com і впиши в $PROVIDERS" "Check the key and network, then pick models on build.nvidia.com and put them into $PROVIDERS")"
-      fi
-    else
-      ok "$(L 'providers.json уже був — моделі живі, залишено твій' 'providers.json already existed — models alive, kept yours')"
-    fi
-  elif grep -qE 'deepseek-ai/deepseek-r1|qwen/qwen2.5-coder-32b-instruct|openai/gpt-oss-120b' "$PROVIDERS"; then
-    bad "$(L 'У providers.json моделі, які NVIDIA зняла (deepseek-r1 / qwen2.5-coder / gpt-oss-120b)' 'providers.json names models NVIDIA retired (deepseek-r1 / qwen2.5-coder / gpt-oss-120b)')" "$(L "Задай NVIDIA_API_KEY і запусти цей скрипт ще раз — він сам підбере живі заміни (або впиши $NIM_DEFAULT_B і $NIM_DEFAULT_C у $PROVIDERS)" "Set NVIDIA_API_KEY and rerun this script — it picks live replacements itself (or put $NIM_DEFAULT_B and $NIM_DEFAULT_C into $PROVIDERS)")"
-  else
-    ok "$(L 'providers.json уже був — залишено твій' 'providers.json already existed — kept yours')"
-  fi
-fi
-if [ -z "${NVIDIA_API_KEY:-}" ]; then
-  if grep -qs 'NVIDIA_API_KEY' "$HOME/.bashrc" 2>/dev/null; then
-    info "$(L 'NVIDIA_API_KEY є в ~/.bashrc, але не в цьому терміналі — після перезапуску терміналу підхопиться' 'NVIDIA_API_KEY is in ~/.bashrc but not in this terminal — it will be picked up after a terminal restart')"
-  fi
-  bad "$(L 'Немає ключа NVIDIA_API_KEY — два критики з трьох не працюватимуть' 'No NVIDIA_API_KEY — two of the three critics cannot run')" "$(L 'ЛЮДИНА: зайти на https://build.nvidia.com (вхід через Google, картка не потрібна) → https://build.nvidia.com/settings/api-keys → Generate API Key (nvapi-…). Потім: echo '\''export NVIDIA_API_KEY="nvapi-…"'\'' >> ~/.bashrc && source ~/.bashrc' 'HUMAN: open https://build.nvidia.com (sign in with Google, no card needed) → https://build.nvidia.com/settings/api-keys → Generate API Key (nvapi-…). Then: echo '\''export NVIDIA_API_KEY="nvapi-…"'\'' >> ~/.bashrc && source ~/.bashrc')"
-else
-  say "   ✓ NVIDIA_API_KEY $(L 'є в оточенні' 'present in the environment')"
+  ok "$(L 'Використовую наявний providers.json' 'Using existing providers.json')"
 fi
 
 # ── 6. IMMUNE in the project's CLAUDE.md ──────────────────────────────────────

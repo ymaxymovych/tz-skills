@@ -9,7 +9,7 @@
 
   "_fields": {
     "backend": "claude-cli | codex-cli | gemini-cli | openrouter | nim",
-    "model": "обов'язковий для openrouter/nim; для CLI необов'язковий (за замовчуванням модель CLI)",
+    "model": "id моделі; auto для стандартних NIM-слотів critic_b/critic_c; для CLI можна пропустити",
     "api_key_env": "назва ENV-змінної з ключем. openrouter→OPENROUTER_API_KEY, nim→NVIDIA_API_KEY за замовчуванням",
     "base_url": "необов'язково; перевизначає ендпойнт (OpenAI-сумісний /chat/completions)"
   },
@@ -22,22 +22,22 @@
       "critic_c": { "backend": "gemini-cli" }
     },
     "claude-plus-free-nim": {
-      "_note": "Мінімальний вхід: лише Claude CLI + БЕЗКОШТОВНИЙ NVIDIA NIM (build.nvidia.com). Два NIM-слоти беруть РІЗНИХ вендорів (MiniMax + NVIDIA) — незалежність зберігається. NVIDIA знімає моделі без попередження (deepseek-r1 → 404, qwen2.5-coder → EOL 12.05.2026, gpt-oss-120b → EOL 03.09.2026), тому найнадійніше — lib/bootstrap-student.sh: він сам пробує кандидатів живим викликом і вписує перші дві живі моделі різних вендорів. Дефолт нижче живий на 03.09.2026.",
+      "_note": "Claude і дві моделі NIM від різних вендорів. /llm-registry оновлює ~/.tz-skills/llm-registry.md. Слоти беруть живу пару зі свіжого реєстру або пробують резервних кандидатів.",
       "critic_a": { "backend": "claude-cli" },
-      "critic_b": { "backend": "nim", "model": "minimaxai/minimax-m3", "api_key_env": "NVIDIA_API_KEY" },
-      "critic_c": { "backend": "nim", "model": "nvidia/nemotron-3.5-lightning-30b-a3b", "api_key_env": "NVIDIA_API_KEY" }
+      "critic_b": { "backend": "nim", "model": "auto", "api_key_env": "NVIDIA_API_KEY" },
+      "critic_c": { "backend": "nim", "model": "auto", "api_key_env": "NVIDIA_API_KEY" }
     },
     "openrouter-mix": {
-      "_note": "Один ключ OpenRouter → три різні вендори. Платно per-token, але без встановлення CLI.",
+      "_note": "Один ключ OpenRouter → три різні вендори. Нижче платні приклади станом на 04.12.2026. Для безкоштовних моделей дивись /llm-registry.",
       "critic_a": { "backend": "openrouter", "model": "anthropic/claude-sonnet-4.5" },
       "critic_b": { "backend": "openrouter", "model": "openai/gpt-5" },
       "critic_c": { "backend": "openrouter", "model": "google/gemini-2.5-pro" }
     },
     "hybrid-claude-openrouter-nim": {
-      "_note": "Найгнучкіше: локальний Claude + один платний OpenRouter + один безкоштовний NIM.",
+      "_note": "Найгнучкіше: локальний Claude + платний приклад OpenRouter станом на 04.12.2026 + автоматичний NIM.",
       "critic_a": { "backend": "claude-cli" },
       "critic_b": { "backend": "openrouter", "model": "openai/gpt-5" },
-      "critic_c": { "backend": "nim", "model": "minimaxai/minimax-m3", "api_key_env": "NVIDIA_API_KEY" }
+      "critic_c": { "backend": "nim", "model": "auto", "api_key_env": "NVIDIA_API_KEY" }
     }
   }
 }
