@@ -7,9 +7,9 @@
 #   backend: each critic "slot" is mapped in providers.json to ONE of:
 #     - a local CLI    (claude-cli | codex-cli | gemini-cli)
 #     - OpenRouter API (backend: openrouter) — any model OpenRouter hosts
-#     - NVIDIA NIM API (backend: nim)        — free hosted models (DeepSeek, Qwen, etc.)
+#     - NVIDIA NIM API (backend: nim)        — free hosted models
 #   So a student who has only Claude installed can still run 3 cross-vendor critics
-#   by pointing two slots at free NIM models + an OpenRouter model. Independence is
+#   by pairing Claude with two free NIM models. Independence is
 #   preserved as long as the three slots use DIFFERENT model vendors.
 #
 # USAGE
@@ -44,6 +44,24 @@ die() { err "$*"; exit 1; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+load_provider_keys() {
+  local line name value nvidia="" openrouter=""
+  local assignment="^[[:space:]]*(export[[:space:]]+)?(NVIDIA_API_KEY|OPENROUTER_API_KEY)[[:space:]]*=[[:space:]]*([\"']?)([a-zA-Z0-9_.-]+)([\"']?)([[:space:]]+#.*|[[:space:]]*)$"
+  [ -r "$HOME/.tz-skills.env" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#$'\xef\xbb\xbf'}"
+    if [[ "$line" =~ $assignment && "${BASH_REMATCH[3]}" = "${BASH_REMATCH[5]}" ]]; then
+      name="${BASH_REMATCH[2]}"; value="${BASH_REMATCH[4]}"
+      case "$name" in
+        NVIDIA_API_KEY) nvidia="$value" ;;
+        OPENROUTER_API_KEY) openrouter="$value" ;;
+      esac
+    fi
+  done < "$HOME/.tz-skills.env"
+  NVIDIA_API_KEY="${NVIDIA_API_KEY:-$nvidia}"
+  OPENROUTER_API_KEY="${OPENROUTER_API_KEY:-$openrouter}"
+}
+
 # ---------------------------------------------------------------------------
 # locate config
 # ---------------------------------------------------------------------------
@@ -70,10 +88,15 @@ resolve_config() {
 # JSON read helper — python3 preferred, jq fallback.
 # cfg_get <config> <slot> <field>  → prints value or empty string
 # ---------------------------------------------------------------------------
-# Resolve a working python once (prefer python3; both are fine — we force binary
-# stdout below so Windows text-mode CRLF translation can't corrupt values).
+# Skip the Microsoft Store launcher when installed Python is available on PATH.
+# The helpers use binary stdout so Windows cannot add CRLF to model IDs.
 PYBIN=""
-if have python3; then PYBIN="python3"; elif have python; then PYBIN="python"; fi
+for candidate in python3 python; do
+  executable="$(command -v "$candidate")" || continue
+  case "$executable" in */Microsoft/WindowsApps/*) continue ;; esac
+  PYBIN="$executable"
+  break
+done
 
 cfg_get() {
   local cfg="$1" slot="$2" field="$3" out
@@ -109,6 +132,78 @@ PY
   else
     die "need python3 or jq to read providers.json"
   fi
+}
+
+# ---------------------------------------------------------------------------
+# NIM auto-selection. Fallback IDs were in the public NIM catalog on 2026-12-04.
+NIM_BASE="https://integrate.api.nvidia.com/v1"
+NIM_CANDIDATES="minimaxai/minimax-m3.1-flash nvidia/nemotron-3.5-lightning-30b-a3b mistralai/mistral-large-4-1t-a52b z-ai/glm-5.3-flash google/gemma-3-12b-it nvidia/nemotron-3.5-bolt-e4b"
+REGISTRY_SCRIPT="$(dirname "${BASH_SOURCE[0]}")/../skills/llm-registry/llm_registry.py"
+unset NIM_PAIR
+
+standard_nim() {
+  local cfg="$1" slot="$2" base key_env
+  [ "$(cfg_get "$cfg" "$slot" backend)" = nim ] || return 1
+  base="$(cfg_get "$cfg" "$slot" base_url)"; base="${base:-$NIM_BASE}"
+  key_env="$(cfg_get "$cfg" "$slot" api_key_env)"
+  [ "${base%/}" = "$NIM_BASE" ] && [ "${key_env:-NVIDIA_API_KEY}" = NVIDIA_API_KEY ]
+}
+
+nim_selection() {
+  local cfg="$1" slot="$2" model="$3" peer
+  case "$slot" in
+    critic_b) peer=critic_c ;;
+    critic_c) peer=critic_b ;;
+    *) return 1 ;;
+  esac
+  standard_nim "$cfg" "$slot" || return 1
+  if standard_nim "$cfg" "$peer"; then
+    printf '%s' pair
+  elif [ "$model" = auto ]; then
+    printf '%s' single
+  else
+    return 1
+  fi
+}
+
+cached_nim_models() {
+  local option=--nim-pair
+  if [ "$1" = single ]; then option=--nim-top; fi
+  [ -n "$PYBIN" ] && [ -f "$REGISTRY_SCRIPT" ] &&
+    "$PYBIN" "$REGISTRY_SCRIPT" "$option" 2>/dev/null
+}
+
+nim_alive() {
+  local code
+  code="$(printf 'Authorization: Bearer %s\n' "$NVIDIA_API_KEY" |
+    curl -s -o /dev/null -w '%{http_code}' --max-time 40 "$NIM_BASE/chat/completions" \
+      -H @- -H 'Content-Type: application/json' \
+      -d "{\"model\":\"$1\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with exactly: PONG\"}],\"max_tokens\":16}" 2>/dev/null)"
+  [ "$code" = 200 ]
+}
+
+find_nim_models() {
+  local selection="$1" model first=""
+  cached_nim_models "$selection" && return 0
+  for model in $NIM_CANDIDATES; do
+    [ "${model%%/*}" = "${first%%/*}" ] && continue
+    nim_alive "$model" || continue
+    if [ "$selection" = single ]; then printf '%s' "$model"; return 0; fi
+    if [ -n "$first" ]; then
+      printf '%s\n%s\n' "$first" "$model"
+      return 0
+    fi
+    first="$model"
+  done
+  # Keep a working first slot when the catalog only yields one vendor.
+  if [ -n "$first" ]; then printf '%s\n' "$first"; fi
+}
+
+model_from_selection() {
+  case "$1/$2" in
+    single/*|pair/critic_b) printf '%s' "${3%%$'\n'*}" ;;
+    pair/critic_c) if [[ "$3" == *$'\n'* ]]; then printf '%s' "${3#*$'\n'}"; fi ;;
+  esac
 }
 
 # ---------------------------------------------------------------------------
@@ -187,20 +282,41 @@ run_slot() {
       base="$(cfg_get "$cfg" "$slot" base_url)"; base="${base:-https://openrouter.ai/api/v1}"
       api_call "$base" "$key" "$model" "$pf" ;;
     nim)
-      [ -n "$model" ] || die "slot '$slot' backend nim requires 'model'"
       key_env="$(cfg_get "$cfg" "$slot" api_key_env)"; key_env="${key_env:-NVIDIA_API_KEY}"
       key="${!key_env:-}"; [ -n "$key" ] || die "env \$$key_env is empty (needed by slot '$slot')"
-      base="$(cfg_get "$cfg" "$slot" base_url)"; base="${base:-https://integrate.api.nvidia.com/v1}"
+      base="$(cfg_get "$cfg" "$slot" base_url)"; base="${base:-$NIM_BASE}"
+      local selection
+      if selection="$(nim_selection "$cfg" "$slot" "$model")"; then
+        local models="${NIM_PAIR-}"
+        if [ "$selection" = single ] || [ -z "${NIM_PAIR+x}" ]; then
+          models="$(find_nim_models "$selection")"
+        fi
+        model="$(model_from_selection "$selection" "$slot" "$models")"
+        [ -n "$model" ] || { err "no live NIM model for '$slot'; run /llm-registry to refresh"; return 2; }
+        err "slot '$slot' uses $model"
+      fi
+      [ -n "$model" ] && [ "$model" != auto ] || die "slot '$slot' backend nim requires 'model'"
       api_call "$base" "$key" "$model" "$pf" ;;
     *)
       die "slot '$slot' has unknown backend '$backend' (use claude-cli|codex-cli|gemini-cli|openrouter|nim)" ;;
   esac
 }
 
+smoke_slot() {
+  local slot="$1" tmp out rc
+  tmp="$(mktemp)" || return 2
+  printf 'Reply with the single word PONG and nothing else.' > "$tmp"
+  out="$(run_slot "$CFG" "$slot" "$tmp")"; rc=$?; rm -f "$tmp"
+  [ "$rc" -eq 0 ] || { err "slot '$slot' FAILED (backend error)"; return 2; }
+  if printf '%s' "$out" | grep -qi 'PONG'; then echo "slot '$slot' OK"
+  else err "slot '$slot' replied without PONG: $(printf '%s' "$out" | head -c 120)"; return 3; fi
+}
+
 # ---------------------------------------------------------------------------
 # main
 # ---------------------------------------------------------------------------
 CFG="$(resolve_config)" || exit 1
+load_provider_keys
 
 case "${1:---help}" in
   --resolve) printf '%s\n' "$CFG"; exit 0 ;;
@@ -208,21 +324,27 @@ case "${1:---help}" in
     printf 'config: %s\n' "$CFG"
     while IFS= read -r s; do
       s="${s%$'\r'}"; [ -n "$s" ] || continue
-      printf '  %-10s backend=%-11s model=%s\n' "$s" "$(cfg_get "$CFG" "$s" backend)" "$(cfg_get "$CFG" "$s" model)"
+      model="$(cfg_get "$CFG" "$s" model)"
+      if selection="$(nim_selection "$CFG" "$s" "$model")"; then
+        models="$(cached_nim_models "$selection")"
+        model="$(model_from_selection "$selection" "$s" "$models")"
+        model="${model:-auto}"
+      fi
+      printf '  %-10s backend=%-11s model=%s\n' "$s" "$(cfg_get "$CFG" "$s" backend)" "$model"
     done < <(cfg_slots "$CFG")
     exit 0 ;;
   --smoke)
     slot="${2:-}"; [ -n "$slot" ] || die "usage: llm-critic.sh --smoke <slot>"
-    tmp="$(mktemp)"; printf 'Reply with the single word PONG and nothing else.' > "$tmp"
-    out="$(run_slot "$CFG" "$slot" "$tmp")"; rc=$?; rm -f "$tmp"
-    [ $rc -eq 0 ] || { err "slot '$slot' FAILED (backend error)"; exit 2; }
-    if printf '%s' "$out" | grep -qi 'PONG'; then echo "slot '$slot' OK"; exit 0
-    else err "slot '$slot' replied without PONG: $(printf '%s' "$out" | head -c 120)"; exit 3; fi ;;
+    smoke_slot "$slot"; exit $? ;;
   --smoke-all)
     fail=0
     while IFS= read -r s; do
       s="${s%$'\r'}"; [ -n "$s" ] || continue
-      if "$0" --smoke "$s"; then :; else fail=1; fi
+      if [ -z "${NIM_PAIR+x}" ] && [ -n "${NVIDIA_API_KEY:-}" ] &&
+           [ "$(nim_selection "$CFG" "$s" "$(cfg_get "$CFG" "$s" model)")" = pair ]; then
+        NIM_PAIR="$(find_nim_models pair)"
+      fi
+      smoke_slot "$s" || fail=1
     done < <(cfg_slots "$CFG")
     exit $fail ;;
   --help|-h)

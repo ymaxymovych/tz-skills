@@ -103,8 +103,8 @@
 | `claude-cli` | локальний Claude Code CLI | твоя підписка |
 | `codex-cli` | локальний OpenAI Codex CLI | твоя підписка |
 | `gemini-cli` | локальний Google Gemini CLI | безкоштовно/підписка |
-| `openrouter` | будь-яка модель через OpenRouter API | платно per-token |
-| `nim` | безкоштовні моделі NVIDIA NIM (DeepSeek, Qwen…) | **безкоштовно** |
+| `openrouter` | будь-яка модель через OpenRouter API | безкоштовні та платні моделі |
+| `nim` | безкоштовні моделі NVIDIA NIM | **безкоштовно** |
 
 Маєш **лише Claude**? Достатньо: `claude-cli` + дві різні **безкоштовні** NVIDIA NIM моделі.
 Єдине жорстке правило — **три слоти = різні вендори** (два однакових = ехо, а не перевірка).
@@ -121,11 +121,11 @@
 bash ~/tz-skills/lib/bootstrap-student.sh
 ```
 
-**English-speaking users:** run the same command with `KIT_LANG=en bash ~/tz-skills/lib/bootstrap-student.sh` — installs 10 skills including `/rozbir` for stage 1 before writing a spec. The installer, its summary table and the IMMUNE rules block are then in English, and all four `/tz-*` skills answer in whatever language you write in.
+**English-speaking users:** run the same command with `KIT_LANG=en bash ~/tz-skills/lib/bootstrap-student.sh` — installs 11 skills including `/rozbir` for stage 1 before writing a spec. The installer, its summary table and the IMMUNE rules block are then in English, and all four `/tz-*` skills answer in whatever language you write in.
 
 `bootstrap-student.sh` ставить одним заходом: комплект «пам'ять проєкту»
 [parallel-ai-dev](https://github.com/ymaxymovych/parallel-ai-dev) (клон + `init-memory` у проєкті),
-10 скілів (зокрема `/rozbir` і чотири команди `/tz-*`), профіль критиків «лише Claude + 2 безкоштовні NIM», блок правил
+11 скілів (зокрема `/rozbir` і чотири команди `/tz-*`), профіль критиків «лише Claude + 2 безкоштовні NIM», блок правил
 IMMUNE у `CLAUDE.md` — і друкує чесну таблицю: що зелене, що лишилось людині (ключ NVIDIA)
 чи Claude (заповнити декларації пам'яті). Нічого твого не перезаписує; повторний запуск безпечний.
 Код виходу 1 = є червоні рядки зі списком «що зробити», а не поломка.
@@ -182,7 +182,7 @@ bash ~/tz-skills/lib/check-skill-parity.sh
 
 - 📦 **[docs/SETUP.md](docs/SETUP.md)** — покрокове встановлення за 10 хвилин.
 - 🔑 **[docs/GET_FREE_TOKENS.md](docs/GET_FREE_TOKENS.md)** — прямі лінки на реєстрацію
-  NVIDIA NIM (безкоштовно) та OpenRouter, як поповнити перші $5, найдешевші моделі.
+  NVIDIA NIM (безкоштовно) та OpenRouter, як поповнити баланс і знайти актуальні безкоштовні моделі.
 - ⚙️ **[providers.example.json](providers.example.json)** — конфіг + 4 готові профілі.
 
 ## Вимоги
@@ -196,11 +196,15 @@ bash ~/tz-skills/lib/check-skill-parity.sh
 {
   "critics": {
     "critic_a": { "backend": "claude-cli" },
-    "critic_b": { "backend": "nim", "model": "minimaxai/minimax-m3" },
-    "critic_c": { "backend": "nim", "model": "nvidia/nemotron-3.5-lightning-30b-a3b" }
+    "critic_b": { "backend": "nim", "model": "auto" },
+    "critic_c": { "backend": "nim", "model": "auto" }
   }
 }
 ```
+
+**Щоденний реєстр.** Скажи Claude Code «Прочитай ~/tz-skills/skills/llm-registry/SKILL.md і розгорни мені реєстр безкоштовних моделей».
+Результат з’явиться в `~/.tz-skills/llm-registry.md` з окремими добірками для критиків, коду й української.
+Диспетчер бере звідти свіжу пару NIM від різних вендорів або перевіряє резервних кандидатів. [Скіл /llm-registry](skills/llm-registry/SKILL.md)
 
 ## Прикладні скіли поруч із конвеєром ТЗ
 
