@@ -10,6 +10,7 @@
 #   2. tz-skills (11 skills, including /rozbir before /tz-*) → copy into $CLAUDE_SKILLS_DIR (default ~/.claude/skills)
 #   3. providers.json for the critics              → profile "Claude only + 2 free NVIDIA NIM models"
 #   4. IMMUNE — 7 rules against code rot           → appended to the project's CLAUDE.md (once)
+#      + 7-day quarantine for new open-source releases → global CLAUDE.md, npm, uv (install-quarantine.sh)
 #   5. Checks: memory self-check + critics smoke test → honest table AS IS
 #
 # Exit code: 0 — all green; 1 — red rows exist (the "what to do" list is printed).
@@ -136,6 +137,13 @@ if [ -f "$TZ_ROOT/skills/agent-guards/install.sh" ]; then
   else
     bad "$(L 'agent-guards: установник повернув помилку' 'agent-guards: installer failed')" "$(L "Запусти: bash $TZ_ROOT/skills/agent-guards/install.sh і прочитай таблицю результату" "Run: bash $TZ_ROOT/skills/agent-guards/install.sh and read the result table")"
   fi
+fi
+
+# 7-day quarantine for new open-source releases: a rule for Claude + npm/uv settings.
+if KIT_LANG="$KIT_LANG" CLAUDE_SKILLS_DIR="$SKILLS_DIR" bash "$TZ_ROOT/lib/install-quarantine.sh" 2>&1 | sed 's/^/     /'; then
+  ok "$(L 'Карантин 7 днів на нове з відкритих джерел увімкнено' '7-day quarantine for new open-source releases is on')"
+else
+  bad "$(L 'Карантин 7 днів увімкнено не повністю' '7-day quarantine is only partly on')" "$(L "Прочитай рядки з ✗ вище, виправ і запусти: bash $TZ_ROOT/lib/install-quarantine.sh" "Read the ✗ lines above, fix them and run: bash $TZ_ROOT/lib/install-quarantine.sh")"
 fi
 
 # ── 5. Critics: providers.json + NVIDIA key ──────────────────────────────────

@@ -277,6 +277,13 @@ bash ~/tz-skills/lib/check-skill-parity.sh
 (ідемпотентно; `bootstrap-student.sh` робить це сам); вимкнути — `AGENT_GUARDS_OFF=1`. Деталі:
 [`skills/agent-guards/`](skills/agent-guards/README.md). Не перевірено на macOS.
 
+## Карантин 7 днів на нове з відкритих джерел
+
+`bootstrap-student.sh` і `tz-skills-update.sh` ставлять його самі: правило для Claude у глобальний `CLAUDE.md`
+([текст](docs/QUARANTINE_CLAUDE_BLOCK.md)) і замок у npm (`min-release-age`) та uv (`exclude-newer`).
+Привід — атака LeaderboardCoup (грудень 2026): тисячі підроблених скілів на вершині skills.sh, які крали паролі з Windows.
+Перевірити чи поставити окремо: `bash ~/tz-skills/lib/install-quarantine.sh`.
+
 ## Поруч: коли чатів стає багато
 
 Ці скіли тримають якість **однієї задачі в одному чаті**. Коли чатів стає кілька і вони

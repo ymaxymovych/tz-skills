@@ -178,6 +178,9 @@ case "${1:-}" in
     fi
     say "2/2 Перевстановлюю скіли в $DEST:"
     reinstall
+    say "Карантин 7 днів на нове з відкритих джерел:"
+    CLAUDE_SKILLS_DIR="$DEST" bash "$REPO/lib/install-quarantine.sh" | sed 's/^/   /' \
+      || warn "⚠️  Карантин увімкнено не повністю — дивись рядки з ✗ вище."
     say ""
     say "Готово. Версія: $(installed_version)"
     say "Перевір критиків:  bash $REPO/lib/llm-critic.sh --smoke-all"
