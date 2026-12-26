@@ -163,6 +163,15 @@ responses. Smoke and bounded 12-category review verified 2026-10-25.
 (OpenAI + DeepSeek; or OpenAI + Z.ai on fallback). Do not claim compliance with
 three-distinct-family review; restore Claude/Gemini to regain that invariant.
 
+**Gemini slot — FIRST CHOICE since 2026-12-02: Antigravity CLI (subscription, no API billing).**
+**If you have the Antigravity wrapper** (`~/.claude/tools/agy-worker.sh`, `agy` CLI) —
+write the critic prompt to a file and run
+`bash ~/.claude/tools/agy-worker.sh <work-dir> <prompt.md> <out.md> gemini-4-neon-high [source dirs…]`.
+Rc 0 + non-empty `<out.md>` with a VERDICT = valid review. The wrapper OVERWRITES `<out.md>` with the
+agent's final answer, so the prompt must ask for the review as the final answer, not as a file at that path.
+Smoke-tested 2026-12-02: «AGY_CRITIC_OK», rc 0, ~20 s. Allowed use: Google's FAQ permits scripted `agy -p`
+(re-checked 01.12.2026). Fallbacks in order: the API-key wrapper below → NIM.
+
 **Roster status 2026-09-23 — historical Gemini recovery, with NIM fallback.**
 The setup used pre-paid keys. **If you have a Gemini key-rotation wrapper** (e.g.
 `~/.claude/tools/gemini-run.sh`) — call it with the prompt on STDIN:
