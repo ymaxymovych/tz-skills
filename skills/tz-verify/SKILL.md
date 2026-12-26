@@ -87,6 +87,11 @@ shape changes, update this section explicitly and run its smoke test before usin
 | `codex` | `cat <prompt> \| codex exec --skip-git-repo-check -` | `printf 'Reply with the single word PONG only' \| codex exec --skip-git-repo-check -` | response contains "PONG" within 30s |
 | `gemini` | `cat <prompt> \| gemini -p ""` | `printf 'STDIN_TOKEN_42 — reply with PONG_42 only' \| gemini -p ""` | response contains "PONG_42", not just a generic answer (the token and instruction are on stdin) |
 
+**Gemini slot, first choice since 2026-12-02:** if you have it, use the Antigravity wrapper
+(`bash ~/.claude/tools/agy-worker.sh <work-dir> <prompt.md> <out.md> gemini-4-neon-high`).
+It runs on the owner's subscription, with no API billing, and was smoke-tested 02.12 (rc 0). The wrapper
+overwrites `<out.md>` with the final answer. Fall back to the key wrapper below, then to NIM.
+
 **If you have the Gemini key-rotation wrapper** — replace `gemini -p ""` in those
 commands with `bash ~/.claude/tools/gemini-run.sh -p ""`; **if you don't** — configure
 Gemini CLI authentication and run the table's command or configure a different

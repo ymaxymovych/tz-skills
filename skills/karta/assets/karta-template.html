@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Карта маршруту</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f1; --paper: #ffffff; --text: #202c29; --muted: #52635c;
+  --line: #cbd5cd; --accent: #225e4c; --soft: #eaf2eb;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131b18; --paper: #1c2722; --text: #eef2ed; --muted: #b5c5bb;
+    --line: #526358; --accent: #a2ddbd; --soft: #253d30;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: auto; padding: clamp(.75rem, 3vw, 2rem); max-width: 80rem;
+  background: var(--bg); color: var(--text); overflow-wrap: anywhere;
+  font: 1.0625rem/1.65 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+header, section, main > details, [role=alert] {
+  background: var(--paper); border: 1px solid var(--line);
+  border-radius: 1rem; padding: 1.6rem; margin-bottom: 1.25rem;
+}
+header { border-top: .4rem solid var(--accent); }
+h1, h2, h3 { line-height: 1.25; margin: 0; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.5rem); }
+h2 { font-size: 1.45rem; }
+h3 { font-size: 1.15rem; }
+p { margin: .35rem 0 0; }
+aside, li { background: var(--soft); border-radius: .6rem; padding: .9rem 1rem; }
+aside { margin-top: 1rem; font-size: 1.18rem; }
+.act { background: var(--accent); color: var(--paper); }
+.meta, footer { font-size: .9rem; color: var(--muted); }
+aside .meta { color: inherit; font-weight: 600; }
+a, .state { color: var(--accent); }
+a { text-underline-offset: .2em; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+ol { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap: .5rem; padding: 0; list-style: none; margin: 0 0 1.25rem; }
+ol li { background: var(--paper); padding: .7rem; font-size: .94rem; border: 1px solid var(--line); }
+ol strong, ol .state { display: block; }
+[aria-current], main > details[open] { border-color: var(--accent); }
+[aria-current] { background: var(--soft); }
+.state { font-size: .9rem; font-weight: 600; }
+summary { cursor: pointer; font-weight: 600; }
+summary .state { margin-left: .75rem; }
+.outcome { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+[open] > summary .outcome { white-space: normal; }
+article { margin-top: 1rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+article details { margin-top: .5rem; }
+ul { padding-left: 1.4rem; }
+ul li { padding: .25rem; background: transparent; }
+@media (max-width: 68rem) {
+  ol { grid-template-columns: 1fr; gap: .25rem; }
+  ol li { display: flex; justify-content: space-between; gap: .5rem; padding: .4rem .7rem; }
+  ol .state { text-align: right; }
+}
+@media (max-width: 40rem) {
+  header, section, main > details { padding: 1.05rem; border-radius: .75rem; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+@media print {
+  :root { --bg: white; --paper: white; --text: black; --muted: #333; --line: #888; --accent: #174c39; --soft: #eee; }
+  .act { background: white; color: black; border: 2px solid; }
+  article, header, li { break-inside: avoid; }
+  .outcome { white-space: normal; }
+}
+</style>
+</head>
+<body>
+<script id="karta-data" type="application/json">
+{"v":1,"lang":"uk","title":"Нова задача","stages":[{"name":"Розбираємось","status":"now"}]}
+</script>
+<main></main>
+<script>
+const labels = {
+  uk: {
+    you: "Що потрібно від вас", wait: "Можна відійти", act: "Ваша черга", done: "Маршрут завершено",
+    claude: "Зараз Claude: ", here: "ви тут", more: "Подробиці", extra: "Додаткові перевірки",
+    footer: "Відповідайте в чаті Claude. Тут нічого заповнювати не треба, сторінка оновлюється сама.",
+    still: "Відповідайте в чаті Claude. Це знімок карти: щоб побачити свіжий стан, напишіть у чат “онови карту”.",
+    updated: "Оновлено ", error: "Карту не вдалося прочитати, напишіть у чат “онови карту”",
+    states: {done:"✓ Готово", now:"● У роботі", next:"○ Попереду", skip:"– Пропущено", stuck:"! Зупинка", optional:"+ За бажанням"}
+  },
+  en: {
+    you: "What you need to do", wait: "You can step away", act: "Your turn", done: "Route complete",
+    claude: "Claude now: ", here: "you are here", more: "Details", extra: "Additional checks",
+    footer: "Reply in Claude’s chat. There is nothing to fill in here. This page refreshes automatically.",
+    still: "Reply in Claude’s chat. This is a snapshot of the map: write “refresh the map” in the chat to see the latest state.",
+    updated: "Updated ", error: "Couldn’t read the map. Write “refresh the map” in the chat.",
+    states: {done:"✓ Done", now:"● In progress", next:"○ Up next", skip:"– Skipped", stuck:"! On hold", optional:"+ Optional"}
+  }
+};
+const main = document.querySelector("main");
+// Бічна панель застосунку показує знімок без адреси файла: там немає ні самооновлення, ні локальних посилань.
+const live = /^(file|https?):$/.test(location.protocol);
+let ui = labels.uk;
+function add(parent, tag, text, cls) {
+  if (arguments.length >= 3 && !text) return;
+  const el = document.createElement(tag);
+  if (text) el.textContent = text;
+  if (cls) el.className = cls;
+  parent.append(el);
+  return el;
+}
+function state(parent, value, extra = false) {
+  if (value == null || value === "") return;
+  if (!Object.hasOwn(ui.states, value) || (value === "optional" && !extra)) throw Error();
+  const here = value === "now" && parent.tagName !== "ARTICLE";
+  add(parent, "span", ui.states[value] + (here ? " · " + ui.here : ""), "state");
+}
+function report(parent, link) {
+  const href = link.href || "";
+  const label = link.label || href;
+  if (!live && !/^https:/i.test(href)) return;
+  if (href && !/[\x00-\x20\\]/.test(href) &&
+      (/^https:\/\/[^/]/i.test(href) || !/^(?:\/|[^/?#]*:)/.test(href))) {
+    let url;
+    try { url = new URL(href, location.href); } catch { return add(parent, "p", label); }
+    if (url.protocol === "https:" || url.protocol === location.protocol) {
+      add(parent, "a", label).href = href;
+      return;
+    }
+  }
+  add(parent, "p", label);
+}
+function step(parent, item, extra = false) {
+  const points = (item.details || []).filter(Boolean);
+  if (!item.name && !item.status && !item.source && !item.when && !item.result &&
+      !points.length && !item.link?.href && !item.link?.label) return;
+  const box = add(parent, "article");
+  add(box, "h3", item.name);
+  state(box, item.status, extra);
+  add(box, "p", item.source, "meta");
+  add(box, "p", item.when);
+  add(box, "p", item.result);
+  if (points.length) {
+    const details = add(box, "details");
+    add(details, "summary", ui.more);
+    const list = add(details, "ul");
+    for (const point of points) add(list, "li", point);
+  }
+  if (item.link) report(box, item.link);
+}
+function render(data) {
+  document.documentElement.lang = data.lang === "en" ? "en" : "uk";
+  ui = labels[document.documentElement.lang];
+  if (data.v !== 1 || !data.title) throw Error();
+  document.title = data.title;
+  const head = add(main, "header");
+  add(head, "h1", data.title);
+  add(head, "p", data.goal);
+  const you = data.you || {};
+  if (you.state || you.text) {
+    if (you.state && !["wait","act","done"].includes(you.state)) throw Error();
+    const box = add(head, "aside");
+    if (you.state) box.className = you.state;
+    add(box, "div", ui.you, "meta");
+    if (you.state) add(box, "h2", ui[you.state]);
+    add(box, "p", you.text);
+  }
+  if (data.now) add(head, "p", ui.claude + data.now);
+  if (data.stages?.length) {
+    const strip = add(main, "ol");
+    data.stages.forEach((stage, i) => {
+      if (!stage.name || !stage.status) throw Error();
+      const title = (i + 1) + ". " + stage.name;
+      const cell = add(strip, "li");
+      add(cell, "strong", title);
+      state(cell, stage.status);
+      if (stage.status === "now") cell.setAttribute("aria-current", "step");
+      const short = !stage.steps?.length && !stage.result && ["next","skip"].includes(stage.status);
+      const box = add(main, short ? "section" : "details");
+      const heading = add(box, short ? "strong" : "summary", title);
+      state(heading, stage.status);
+      if (short && stage.question) add(box, "span", " · " + stage.question, "meta");
+      if (!short) {
+        box.open = ["now","stuck"].includes(stage.status);
+        add(heading, "span", stage.result, "outcome");
+        add(box, "p", stage.question);
+        for (const item of stage.steps || []) step(box, item);
+      }
+    });
+  }
+  const extras = (data.extras || []).filter(item => item.name || item.when || item.status);
+  if (extras.length) {
+    const box = add(main, "section");
+    add(box, "h2", ui.extra);
+    for (const item of extras) step(box, item, true);
+  }
+  const footer = add(main, "footer", live ? ui.footer : ui.still);
+  if (data.updated) add(footer, "p", ui.updated + data.updated);
+}
+const key = "karta:" + location.pathname;
+function snapshot() {
+  return [...main.querySelectorAll("details")].map(el => {
+    const article = el.closest("article");
+    const stage = el.closest("main > details");
+    const title = stage?.firstChild.firstChild.textContent;
+    const state = stage?.querySelector(".state").textContent;
+    return [el, JSON.stringify([title, state, article?.querySelector("h3")?.textContent, !!article])];
+  });
+}
+let finished = false;
+try {
+  const data = JSON.parse(document.getElementById("karta-data").textContent);
+  render(data);
+  finished = data.you?.state === "done";
+} catch {
+  main.replaceChildren();
+  add(main, "p", ui.error).setAttribute("role", "alert");
+}
+const panels = snapshot();
+try {
+  const saved = JSON.parse(sessionStorage.getItem(key));
+  if (saved) {
+    for (const [el, id] of panels) el.open = saved.open[id] ?? el.open;
+    scrollTo(0, saved.y);
+  }
+} catch {}
+function save() {
+  try {
+    const open = Object.fromEntries(panels.map(([el, id]) => [id, el.open]));
+    sessionStorage.setItem(key, JSON.stringify({open, y: scrollY}));
+  } catch {}
+}
+addEventListener("pagehide", save);
+let printing = false;
+addEventListener("beforeprint", () => {
+  printing = true;
+  for (const [el] of panels) {
+    el.wasOpen = el.open;
+    el.open = true;
+  }
+});
+addEventListener("afterprint", () => {
+  for (const [el] of panels) el.open = el.wasOpen;
+  printing = false;
+});
+if (live && !finished) setInterval(() => {
+  if (!document.hidden && !printing && !getSelection()?.toString()) {
+    save();
+    location.reload();
+  }
+}, 20000);
+</script>
+</body>
+</html>
