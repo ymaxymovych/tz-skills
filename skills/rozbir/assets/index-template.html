@@ -81,10 +81,12 @@
       <a href="#task">Ваша задача</a>
       <a href="#findings">Що знайшли</a>
       <a href="#ready-solutions">Готові рішення: open source і платні</a>
-      <!-- PEOPLE_NAV_BEGIN: mandatory for types A and B, keep evidence gaps visible -->
+      <!-- PEOPLE_NAV_BEGIN: mandatory for types A and B, keep evidence gaps visible;
+           exception: remove in the short pass (pass: short) -->
       <a href="#people">Що кажуть люди</a>
       <!-- PEOPLE_NAV_END -->
-      <!-- SIM_NAV_BEGIN: types A and B; remove when user says "без симуляції" -->
+      <!-- SIM_NAV_BEGIN: types A and B; remove when user says "без симуляції"
+           or in the short pass (pass: short) -->
       <a href="#simulation">Що сказали б люди (симуляція)</a>
       <!-- SIM_NAV_END -->
       <!-- MARKET_NAV_BEGIN: type B only -->
@@ -185,7 +187,8 @@
     <p class="meta">{{READY_SEARCH_LIMITS}}</p>
   </section>
 
-  <!-- PEOPLE_SECTION_BEGIN: mandatory for types A and B, keep honest gaps -->
+  <!-- PEOPLE_SECTION_BEGIN: mandatory for types A and B, keep honest gaps;
+       exception: remove together with PEOPLE_NAV in the short pass (pass: short) -->
   <section id="people" aria-labelledby="people-heading">
     <h2 id="people-heading">Що кажуть люди</h2>
     <p class="lead">{{PEOPLE_SUMMARY}}</p>
@@ -197,7 +200,8 @@
   </section>
   <!-- PEOPLE_SECTION_END -->
 
-  <!-- SIM_SECTION_BEGIN: types A and B; remove together with SIM_NAV when skipped -->
+  <!-- SIM_SECTION_BEGIN: types A and B; remove together with SIM_NAV when skipped
+       ("без симуляції" or the short pass, pass: short) -->
   <section id="simulation" aria-labelledby="simulation-heading">
     <h2 id="simulation-heading">Що сказали б люди (симуляція)</h2>
     <p class="lead">{{SIM_SUMMARY}}</p>
